@@ -26,6 +26,13 @@ NEW=$(cat "$SRC/VERSION" 2>/dev/null || echo "?")
 OLD=$(cat "$BASE/VERSION" 2>/dev/null || echo "0")
 
 mkdir -p "$BASE/app" "$BASE/bin" "$BASE/data" "$BASE/cache"
+# reparar dependencias del venv si faltan (cryptography romió el proxy una vez)
+if [ -x "$BASE/venv/bin/python3" ] && [ -f "$SRC/requirements.txt" ]; then
+    if ! "$BASE/venv/bin/python3" -c "import cryptography, pychromecast" >/dev/null 2>&1; then
+        log "instalando dependencias python"
+        "$BASE/venv/bin/pip" install -q -r "$SRC/requirements.txt" >>"$LOG" 2>&1 || log "pip falló (ver log)"
+    fi
+fi
 cp -f "$SRC"/kubo/* "$BASE/app/"
 cp -f "$SRC"/bin/* "$BASE/bin/"
 chmod +x "$BASE/bin/"* 2>/dev/null
