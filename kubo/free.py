@@ -228,6 +228,40 @@ def best_variant(proxied_url: str) -> str:
     return pairs[-1][1]          # la de más bitrate que el dongle aguante
 
 
+def seasons_of(item_id: str) -> list[dict]:
+    """Temporadas de una serie gratis, en la forma que come el UI de cuadritos:
+    [{season, count, episodes:[1,2,…]}]."""
+    try:
+        data = _get(SEASONS_URL.format(id=item_id))
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for s in data.get("seasons") or []:
+        eps = sorted({int(e["number"]) for e in s.get("episodes") or []
+                      if e.get("number") is not None})
+        if eps:
+            out.append({"season": int(s.get("number") or 0), "count": len(eps), "episodes": eps})
+    return out
+
+
+def resolve_ep(item_id: str, season: int, episode: int) -> dict | None:
+    """Capítulo EXACTO de una serie gratis. Nunca sustituye otro capítulo."""
+    try:
+        data = _get(SEASONS_URL.format(id=item_id))
+    except Exception:  # noqa: BLE001
+        return None
+    for s in data.get("seasons") or []:
+        if int(s.get("number") or -1) != int(season):
+            continue
+        for e in s.get("episodes") or []:
+            if int(e.get("number") or -1) != int(episode):
+                continue
+            urls = (e.get("stitched") or {}).get("urls") or []
+            if urls:
+                return {"title": e.get("name") or "", "url": fix_url(urls[0]["url"]), "note": "serie"}
+    return None
+
+
 def resolve(item_id: str) -> dict | None:
     """Devuelve {title, url, note} listo para castear."""
     idx = {it["id"]: it for it in catalogue().get("items", [])}

@@ -1145,28 +1145,35 @@ def _finite_number(value, default: float = 0.0) -> float:
     return number if math.isfinite(number) else default
 
 
-def free_fallback(title: str, kind: str) -> dict | None:
+def free_fallback(title: str, kind: str, season: int = 1, episode: int = 1) -> dict | None:
     """Última fuente cuando lookmovie y los de doblaje están caídos: la
-    videoteca gratis (Pluto). Sólo películas: resolver series por aquí
-    elegiría un capítulo a ciegas — jamás sustituir episodios (19-dic).
+    videoteca gratis (Pluto). Series: sólo el capítulo EXACTO pedido —
+    jamás sustituir episodios (regla 19-dic: «iba en el 4 y cayó al 2»).
     Devuelve el mismo mapa que play_source o None."""
-    if kind != "movie" or not title:
+    if not title:
         return None
     try:
         hit = free.find(title)
         if not hit:
             return None
-        if norm_type(hit) != "movie":
-            return None
-        got = free.resolve(hit.get("id") or title)
+        got = None
+        if norm_type(hit) == "movie":
+            if kind != "movie":
+                return None
+            got = free.resolve(hit.get("id") or title)
+        else:
+            if kind != "show":
+                return None
+            got = free.resolve_ep(hit.get("id") or "", season, episode)
         if not got or not got.get("url"):
-            return None  # en el catálogo pero sin stream real: no prometer
+            return None  # en el catálogo pero sin ese stream: no prometer
         return {
             "url": got["url"], "play_url": got["url"], "referer": "https://pluto.tv/",
             "subs": [], "title": got.get("title") or title,
             "audio_lang": "es", "audio_src": "free-pluto",
             "audio_note": "videoteca gratis (pluto) — lookmovie cayó",
-            "real_episode": 1, "ep_title": "",
+            "real_episode": int(episode) if norm_type(hit) != "movie" else 1,
+            "ep_title": got.get("title") or "",
         }
     except Exception:
         return None
@@ -1215,7 +1222,7 @@ def play_source(imdb: str, en: str, kind: str, season: int, episode: int,
         res["audio_src"] = en_voice.get("server") or "anihq"
     else:
         if lm_dead is not None:
-            fb = free_fallback(en or res.get("title", ""), kind)
+            fb = free_fallback(en or res.get("title", ""), kind, season, episode)
             if fb is None:
                 raise lm_dead
             res.update(fb)
@@ -1244,9 +1251,24 @@ def seasons_for(imdb: str, title: str) -> list[dict]:
         hit = SEASONS_MEMO.get(key)
         if hit and hit[0] > time.time() - 6 * 3600:
             return hit[1]
-    seasons = lm.seasons(imdb, title)
+    err = None
+    try:
+        seasons = lm.seasons(imdb, title)
+    except Exception as exc:  # noqa: BLE001
+        seasons, err = [], exc
+    if not seasons:
+        # lookmovie caído o vacío: la videoteca gratis también da temporadas
+        try:
+            fhit = free.find(title) or (imdb and None)
+            if fhit and norm_type(fhit) == "show":
+                seasons = free.seasons_of(fhit.get("id") or "")
+        except Exception:  # noqa: BLE001
+            pass
+    if not seasons and err is not None:
+        raise err
     with SEASONS_LOCK:
-        SEASONS_MEMO[key] = (time.time(), seasons)
+        if seasons:
+            SEASONS_MEMO[key] = (time.time(), seasons)
     return seasons
 
 
@@ -3332,7 +3354,7 @@ class Handler(BaseHTTPRequestHandler):
             en = (q.get("en") or [""])[0].strip()
             fresh = (q.get("fresh") or [""])[0] == "1"
             try:
-                seasons = lm.seasons(imdb, en, fresh=fresh)
+                seasons = seasons_for(imdb, en)
                 self._json({"ok": True, "seasons": seasons})
             except Exception as exc:  # noqa: BLE001
                 self._json({"ok": False, "error": str(exc)[:120]})
@@ -3603,13 +3625,17 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception:  # noqa: BLE001
                     have[k] = False
-                if not have[k] and (it.get("kind") or "movie") != "show":
+                if not have[k]:
                     # lookmovie caído o sin título: la videoteca gratis también
                     # reproduce (cazada por play_source al dar play).
                     try:
                         _h = free.find((it.get("en") or "").strip())
-                        if _h and norm_type(_h) == "movie":
-                            have[k] = bool(free.resolve(_h.get("id") or (it.get("en") or "")))
+                        if _h:
+                            if norm_type(_h) == "movie" and (it.get("kind") or "movie") != "show":
+                                have[k] = bool(free.resolve(_h.get("id") or (it.get("en") or "")))
+                            elif norm_type(_h) == "show" and it.get("kind") == "show":
+                                # series: sólo si de verdad tiene temporadas
+                                have[k] = bool(free.seasons_of(_h.get("id") or ""))
                     except Exception:  # noqa: BLE001
                         pass
 
