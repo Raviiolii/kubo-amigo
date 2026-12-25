@@ -1145,6 +1145,38 @@ def _finite_number(value, default: float = 0.0) -> float:
     return number if math.isfinite(number) else default
 
 
+def free_fallback(title: str, kind: str) -> dict | None:
+    """Última fuente cuando lookmovie y los de doblaje están caídos: la
+    videoteca gratis (Pluto). Sólo películas: resolver series por aquí
+    elegiría un capítulo a ciegas — jamás sustituir episodios (19-dic).
+    Devuelve el mismo mapa que play_source o None."""
+    if kind != "movie" or not title:
+        return None
+    try:
+        hit = free.find(title)
+        if not hit:
+            return None
+        if norm_type(hit) != "movie":
+            return None
+        got = free.resolve(hit.get("id") or title)
+        if not got or not got.get("url"):
+            return None
+        return {
+            "url": got["url"], "play_url": got["url"], "referer": "https://pluto.tv/",
+            "subs": [], "title": got.get("title") or title,
+            "audio_lang": "es", "audio_src": "free-pluto",
+            "audio_note": "videoteca gratis (pluto) — lookmovie cayó",
+            "real_episode": 1, "ep_title": "",
+        }
+    except Exception:
+        return None
+
+
+def norm_type(hit: dict) -> str:
+    t = str(hit.get("type") or hit.get("kind") or "").lower()
+    return "show" if t in ("series", "show", "tvshow") else "movie"
+
+
 def play_source(imdb: str, en: str, kind: str, season: int, episode: int,
                 audio: str = "es") -> dict:
     """Resuelve el video. audio='es' intenta doblaje latino; si no hay, inglés + subs.
@@ -1158,11 +1190,16 @@ def play_source(imdb: str, en: str, kind: str, season: int, episode: int,
     want_en = (audio or "").lower().startswith("en")
     s_arg = season if kind == "show" else 0
     e_arg = episode if kind == "show" else 0
+    lm_dead: Exception | None = None
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_lm = pool.submit(lm.play, imdb, en, kind, season, episode)
         f_lat = pool.submit(lat.resolve, imdb, s_arg, e_arg) if want_es else None
         f_en = pool.submit(ani.resolve_en, en, season, episode) if want_en and kind == "show" else None
-        res = f_lm.result()
+        try:
+            res = f_lm.result()
+        except Exception as exc:
+            lm_dead = exc
+            res = {"url": "", "subs": [], "title": en}
         voice = f_lat.result() if f_lat else {"ok": False, "error": "pediste el audio original"}
         en_voice = f_en.result() if f_en else {"ok": False}
     res = dict(res)
@@ -1177,6 +1214,12 @@ def play_source(imdb: str, en: str, kind: str, season: int, episode: int,
         res["audio_lang"] = "en"
         res["audio_src"] = en_voice.get("server") or "anihq"
     else:
+        if lm_dead is not None:
+            fb = free_fallback(en or res.get("title", ""), kind)
+            if fb is None:
+                raise lm_dead
+            res.update(fb)
+            return res
         res["play_url"] = res["url"]
         res["audio_lang"] = ORIGINAL_AUDIO.get(imdb, "en")
         res["audio_src"] = "lookmovie"
