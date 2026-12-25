@@ -1160,7 +1160,7 @@ def free_fallback(title: str, kind: str) -> dict | None:
             return None
         got = free.resolve(hit.get("id") or title)
         if not got or not got.get("url"):
-            return None
+            return None  # en el catálogo pero sin stream real: no prometer
         return {
             "url": got["url"], "play_url": got["url"], "referer": "https://pluto.tv/",
             "subs": [], "title": got.get("title") or title,
@@ -1865,7 +1865,7 @@ function tab(a){$('#cat').className='';document.querySelectorAll('nav a').forEac
   document.querySelectorAll('section').forEach(s=>s.classList.remove('on'));$('#s-'+a.dataset.s).classList.add('on');window.scrollTo(0,0);if(a.dataset.s==='historial')loadHistory()}
 
 let SERVICES=[], PICKED=[], FEED=[], RESULTS=[];
-let SEL_AUDIO='orig', SEL_SUBS='es';
+let SEL_AUDIO='es', SEL_SUBS='es';
 // Títulos cuya voz original no es inglés: se etiqueta con su idioma real.
 const ORIGINAL_LANG={'tt4508902':'Japonés'};
 function originalLabel(it){const l=ORIGINAL_LANG[(it&&it.imdb)||'']||'';return l?`Original (${l})`:'Original'}
@@ -3603,6 +3603,15 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception:  # noqa: BLE001
                     have[k] = False
+                if not have[k] and (it.get("kind") or "movie") != "show":
+                    # lookmovie caído o sin título: la videoteca gratis también
+                    # reproduce (cazada por play_source al dar play).
+                    try:
+                        _h = free.find((it.get("en") or "").strip())
+                        if _h and norm_type(_h) == "movie":
+                            have[k] = bool(free.resolve(_h.get("id") or (it.get("en") or "")))
+                    except Exception:  # noqa: BLE001
+                        pass
 
             from concurrent.futures import ThreadPoolExecutor
 
