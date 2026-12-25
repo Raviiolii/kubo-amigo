@@ -39,7 +39,13 @@ systemctl --user restart kubo 2>>"$LOG"
 sleep 3
 if systemctl --user is-active --quiet kubo; then
     log "update OK: v$OLD -> v$NEW"
-    notify "Kubo actualizado a la versión $NEW. ¡Ya puedes abrirlo!"
+    # ¿mantenimiento completo del sistema disponible? (instalado por Isaac una vez)
+    if [ -x /usr/local/sbin/kubo-maint ] && ! ps -eo args | grep -q "[k]ubo-maint"; then
+        notify "Kubo v$NEW — actualizando también el resto del equipo (tarda unos minutos)…"
+        sudo -n /usr/local/sbin/kubo-maint >> "$LOG" 2>&1             && { log "mantenimiento completo OK"; notify "Todo actualizado: Kubo v$NEW + sistema. ¡Listo!"; }             || { log "kubo-maint falló"; notify "Kubo v$NEW aplicado, pero el mantenimiento del sistema falló (mirá maint.log)."; }
+    else
+        notify "Kubo actualizado a la versión $NEW. ¡Ya puedes abrirlo!"
+    fi
 else
     log "el servicio NO arrancó tras actualizar"
     notify "La actualización dejó a Kubo caído. Aviso enviado a Isaac (log: $LOG)."
